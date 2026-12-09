@@ -1,0 +1,46 @@
+{
+  "expo": {
+    "name": "RNSIT Lost and Found",
+    "slug": "rnsit-lost-and-found",
+    "scheme": "rnsit-lost-found",
+    "version": "1.0.0",
+    "orientation": "default",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#FAF8F5"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "in.ac.rnsit.lostandfound"
+    },
+    "android": {
+      "package": "in.ac.rnsit.lostandfound",
+      "adaptiveIcon": {
+        "backgroundColor": "#FAF8F5",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "bundler": "metro",
+      "output": "single",
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-font",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow RNSIT Lost and Found to attach photos of lost or found items.",
+          "cameraPermission": "Allow RNSIT Lost and Found to take a photo of a lost or found item."
+        }
+      ]
+    ]
+  }
+}
