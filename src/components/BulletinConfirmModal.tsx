@@ -11,11 +11,12 @@ import {
 } from 'react-native';
 import { useTheme } from '../context/ThemeContext';
 import { FONTS, RADII } from '../theme/tokens';
-import { KeywordMatchAnalysis, Post } from '../types/models';
+import { KeywordMatchAnalysis, Post, PostSection } from '../types/models';
 import { SafeImage } from './SafeImage';
 
 interface BulletinConfirmModalProps {
   visible: boolean;
+  section: PostSection;
   draftTitle: string;
   draftLocation: string;
   photoCount: number;
@@ -24,10 +25,12 @@ interface BulletinConfirmModalProps {
   onGoBackAndEdit: () => void;
   onConfirmPublish: () => Promise<void>;
   onFulfillMatch: (post: Post) => void;
+  onViewMatchedPost: (post: Post) => void;
 }
 
 export function BulletinConfirmModal({
   visible,
+  section,
   draftTitle,
   draftLocation,
   photoCount,
@@ -36,6 +39,7 @@ export function BulletinConfirmModal({
   onGoBackAndEdit,
   onConfirmPublish,
   onFulfillMatch,
+  onViewMatchedPost,
 }: BulletinConfirmModalProps) {
   const { colors } = useTheme();
   const anim = useRef(new Animated.Value(0)).current;
@@ -55,9 +59,46 @@ export function BulletinConfirmModal({
     return null;
   }
 
-  const hasLostMatches = analysis.lostMatches.length > 0;
-  const hasDuplicates = analysis.bulletinDuplicates.length > 0;
-  const hasAnyMatches = hasLostMatches || hasDuplicates;
+  const isFoundSection = section === 'found';
+  const crossMatches = isFoundSection ? analysis.lostMatches : analysis.foundMatches;
+  const duplicates = isFoundSection ? analysis.bulletinDuplicates : analysis.lostDuplicates;
+  const hasCrossMatches = crossMatches.length > 0;
+  const hasDuplicates = duplicates.length > 0;
+  const hasAnyMatches = hasCrossMatches || hasDuplicates;
+
+  const heading = hasCrossMatches
+    ? isFoundSection
+      ? 'Possible Lost Item Matches Found'
+      : 'Possible Found Item Matches on Bulletin Board'
+    : hasDuplicates
+      ? isFoundSection
+        ? 'Similar Found Posts Already Listed'
+        : 'Similar Lost Requests Already Listed'
+      : isFoundSection
+        ? 'Confirm Bulletin Board Post'
+        : 'Confirm Lost Item Request';
+
+  const subheading = hasCrossMatches
+    ? isFoundSection
+      ? 'A student may already be looking for this item. You can fulfill a request directly or post anyway.'
+      : 'Someone may have already posted this item on the Bulletin Board. View a match below or post your request anyway.'
+    : hasDuplicates
+      ? isFoundSection
+        ? 'Check whether this found item was already reported on the Bulletin Board.'
+        : 'Check whether this missing item was already reported under Lost Item Requests.'
+      : isFoundSection
+        ? 'Review your post summary before publishing to the campus Bulletin Board.'
+        : 'Review your post summary before publishing to Lost Item Requests.';
+
+  const confirmButtonLabel = isPublishing
+    ? 'Publishing...'
+    : isFoundSection
+      ? hasAnyMatches
+        ? 'Post Anyway to Bulletin Board'
+        : 'Publish to Bulletin Board'
+      : hasAnyMatches
+        ? 'Post Anyway to Lost Item Requests'
+        : 'Publish Lost Item Request';
 
   return (
     <Modal visible={visible} transparent animationType="none" onRequestClose={onGoBackAndEdit}>
@@ -89,11 +130,7 @@ export function BulletinConfirmModal({
             <View style={[styles.header, { borderBottomColor: colors.border }]}>
               <View style={styles.headerCopy}>
                 <Text style={[styles.heading, { color: colors.textPrimary, fontFamily: FONTS.bold }]}>
-                  {hasLostMatches
-                    ? 'Possible Lost Item Matches Found'
-                    : hasDuplicates
-                      ? 'Similar Found Posts Already Listed'
-                      : 'Confirm Bulletin Board Post'}
+                  {heading}
                 </Text>
                 <Text
                   style={[
@@ -101,11 +138,7 @@ export function BulletinConfirmModal({
                     { color: colors.textSecondary, fontFamily: FONTS.regular },
                   ]}
                 >
-                  {hasLostMatches
-                    ? 'A student may already be looking for this item. You can fulfill a request directly or post anyway.'
-                    : hasDuplicates
-                      ? 'Check whether this found item was already reported on the Bulletin Board.'
-                      : 'Review your post summary before publishing to the campus Bulletin Board.'}
+                  {subheading}
                 </Text>
               </View>
               <Pressable onPress={onGoBackAndEdit} hitSlop={8}>
@@ -146,7 +179,7 @@ export function BulletinConfirmModal({
                         { color: colors.textSecondary, fontFamily: FONTS.medium },
                       ]}
                     >
-                      Found at
+                      {isFoundSection ? 'Found at' : 'Last seen at'}
                     </Text>
                     <Text
                       style={[
@@ -178,7 +211,7 @@ export function BulletinConfirmModal({
                 </View>
               ) : null}
 
-              {hasLostMatches ? (
+              {hasCrossMatches ? (
                 <View style={styles.groupBlock}>
                   <Text
                     style={[
@@ -186,10 +219,12 @@ export function BulletinConfirmModal({
                       { color: colors.textPrimary, fontFamily: FONTS.semiBold },
                     ]}
                   >
-                    Matching open Lost Item Requests ({analysis.lostMatches.length})
+                    {isFoundSection
+                      ? `Matching open Lost Item Requests (${crossMatches.length})`
+                      : `Matching open Bulletin Board posts (${crossMatches.length})`}
                   </Text>
 
-                  {analysis.lostMatches.map((match) => (
+                  {crossMatches.map((match) => (
                     <View
                       key={match.post.id}
                       style={[
@@ -234,7 +269,9 @@ export function BulletinConfirmModal({
                               { color: colors.textSecondary, fontFamily: FONTS.regular },
                             ]}
                           >
-                            u/{match.post.authorUsername} · Last seen at: {match.post.location}
+                            u/{match.post.authorUsername} ·{' '}
+                            {match.post.section === 'lost' ? 'Last seen at:' : 'Found at:'}{' '}
+                            {match.post.location}
                           </Text>
                           <View style={styles.keywordStrip}>
                             {match.matchedKeywords.slice(0, 4).map((kw) => (
@@ -262,25 +299,49 @@ export function BulletinConfirmModal({
                         </View>
                       </View>
 
-                      <Pressable
-                        onPress={() => onFulfillMatch(match.post)}
-                        style={[
-                          styles.fulfillBtn,
-                          {
-                            backgroundColor: colors.accent,
-                          },
-                        ]}
-                      >
-                        <Feather name="check-square" size={14} color={colors.accentTextOnFill} />
-                        <Text
-                          style={[
-                            styles.fulfillBtnText,
-                            { color: colors.accentTextOnFill, fontFamily: FONTS.semiBold },
-                          ]}
-                        >
-                          Fulfill This Request
-                        </Text>
-                      </Pressable>
+                      <View style={styles.matchActionsRow}>
+                        {isFoundSection ? (
+                          <Pressable
+                            onPress={() => onFulfillMatch(match.post)}
+                            style={[
+                              styles.fulfillBtn,
+                              {
+                                backgroundColor: colors.accent,
+                              },
+                            ]}
+                          >
+                            <Feather name="check-square" size={14} color={colors.accentTextOnFill} />
+                            <Text
+                              style={[
+                                styles.fulfillBtnText,
+                                { color: colors.accentTextOnFill, fontFamily: FONTS.semiBold },
+                              ]}
+                            >
+                              Fulfill This Request
+                            </Text>
+                          </Pressable>
+                        ) : (
+                          <Pressable
+                            onPress={() => onViewMatchedPost(match.post)}
+                            style={[
+                              styles.fulfillBtn,
+                              {
+                                backgroundColor: colors.accent,
+                              },
+                            ]}
+                          >
+                            <Feather name="external-link" size={14} color={colors.accentTextOnFill} />
+                            <Text
+                              style={[
+                                styles.fulfillBtnText,
+                                { color: colors.accentTextOnFill, fontFamily: FONTS.semiBold },
+                              ]}
+                            >
+                              View Found Item
+                            </Text>
+                          </Pressable>
+                        )}
+                      </View>
                     </View>
                   ))}
                 </View>
@@ -294,11 +355,14 @@ export function BulletinConfirmModal({
                       { color: colors.warningText, fontFamily: FONTS.semiBold },
                     ]}
                   >
-                    Possible duplicate Bulletin Board posts
+                    {isFoundSection
+                      ? 'Possible duplicate Bulletin Board posts'
+                      : 'Possible duplicate Lost Item Requests'}
                   </Text>
-                  {analysis.bulletinDuplicates.map((dup) => (
-                    <View
+                  {duplicates.map((dup) => (
+                    <Pressable
                       key={dup.post.id}
+                      onPress={() => onViewMatchedPost(dup.post)}
                       style={[
                         styles.dupCard,
                         {
@@ -321,9 +385,11 @@ export function BulletinConfirmModal({
                           { color: colors.textSecondary, fontFamily: FONTS.regular },
                         ]}
                       >
-                        Posted by u/{dup.post.authorUsername} · Found at: {dup.post.location}
+                        Posted by u/{dup.post.authorUsername} ·{' '}
+                        {dup.post.section === 'lost' ? 'Last seen at:' : 'Found at:'}{' '}
+                        {dup.post.location}
                       </Text>
-                    </View>
+                    </Pressable>
                   ))}
                 </View>
               ) : null}
@@ -357,8 +423,8 @@ export function BulletinConfirmModal({
                 style={[
                   styles.btnPrimary,
                   {
-                    backgroundColor: hasLostMatches ? colors.panel : colors.accent,
-                    borderColor: hasLostMatches ? colors.border : colors.accent,
+                    backgroundColor: hasCrossMatches ? colors.panel : colors.accent,
+                    borderColor: hasCrossMatches ? colors.border : colors.accent,
                     borderWidth: 1,
                     opacity: isPublishing ? 0.65 : 1,
                   },
@@ -368,16 +434,12 @@ export function BulletinConfirmModal({
                   style={[
                     styles.btnPrimaryText,
                     {
-                      color: hasLostMatches ? colors.textPrimary : colors.accentTextOnFill,
+                      color: hasCrossMatches ? colors.textPrimary : colors.accentTextOnFill,
                       fontFamily: FONTS.semiBold,
                     },
                   ]}
                 >
-                  {isPublishing
-                    ? 'Publishing...'
-                    : hasAnyMatches
-                      ? 'Post Anyway to Bulletin Board'
-                      : 'Publish to Bulletin Board'}
+                  {confirmButtonLabel}
                 </Text>
               </Pressable>
             </View>
@@ -499,6 +561,10 @@ const styles = StyleSheet.create({
   },
   keywordText: {
     fontSize: 11,
+  },
+  matchActionsRow: {
+    flexDirection: 'row',
+    gap: 8,
   },
   fulfillBtn: {
     flexDirection: 'row',

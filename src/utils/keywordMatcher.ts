@@ -1,5 +1,11 @@
 import { KEYWORD_STOP_WORDS } from '../constants/campus';
-import { ItemCategory, KeywordMatchAnalysis, KeywordMatchCandidate, Post } from '../types/models';
+import {
+  ItemCategory,
+  KeywordMatchAnalysis,
+  KeywordMatchCandidate,
+  Post,
+  PostSection,
+} from '../types/models';
 
 const SYNONYM_CANONICAL: Record<string, string> = {
   calc: 'calculator',
@@ -201,7 +207,8 @@ function scoreCandidate(
   };
 }
 
-export function findMatchingPostsForBulletin(
+export function findMatchingPostsForDraft(
+  section: PostSection,
   draft: {
     title: string;
     body: string;
@@ -213,14 +220,19 @@ export function findMatchingPostsForBulletin(
 ): KeywordMatchAnalysis {
   const titleKeywords = extractKeywords(draft.title);
   const bodyKeywords = extractKeywords(draft.body);
-  const locationTokens = new Set(extractLocationKeywords(draft.location));
+  const locKeywords = extractLocationKeywords(draft.location);
+  const locationTokens = new Set(locKeywords);
 
   const titleSet = new Set(titleKeywords);
   const bodySet = new Set(bodyKeywords);
-  const extractedKeywords = Array.from(new Set([...titleKeywords, ...bodyKeywords]));
+  const extractedKeywords = Array.from(
+    new Set([...titleKeywords, ...bodyKeywords, ...locKeywords])
+  );
 
   const lostMatches: KeywordMatchCandidate[] = [];
+  const foundMatches: KeywordMatchCandidate[] = [];
   const bulletinDuplicates: KeywordMatchCandidate[] = [];
+  const lostDuplicates: KeywordMatchCandidate[] = [];
 
   for (const post of allPosts) {
     if (post.status !== 'open') {
@@ -239,26 +251,50 @@ export function findMatchingPostsForBulletin(
       continue;
     }
 
-    if (post.section === 'lost') {
-      // Do not suggest fulfilling one's own lost post if testing on the same account,
-      // though show it only if authored by someone else or allow displaying clearly
-      if (!currentUserId || post.authorId !== currentUserId) {
-        lostMatches.push(match);
+    if (section === 'found') {
+      if (post.section === 'lost') {
+        if (!currentUserId || post.authorId !== currentUserId) {
+          lostMatches.push(match);
+        }
+      } else if (post.section === 'found') {
+        if (match.matchedKeywords.length >= 2 || match.score >= 6) {
+          bulletinDuplicates.push(match);
+        }
       }
-    } else if (post.section === 'found') {
-      // Flag near-duplicates in Bulletin Board (at least 2 overlapping keywords or strong title match)
-      if (match.matchedKeywords.length >= 2 || match.score >= 6) {
-        bulletinDuplicates.push(match);
+    } else {
+      if (post.section === 'found') {
+        foundMatches.push(match);
+      } else if (post.section === 'lost') {
+        if (match.matchedKeywords.length >= 2 || match.score >= 6) {
+          lostDuplicates.push(match);
+        }
       }
     }
   }
 
   lostMatches.sort((a, b) => b.score - a.score);
+  foundMatches.sort((a, b) => b.score - a.score);
   bulletinDuplicates.sort((a, b) => b.score - a.score);
+  lostDuplicates.sort((a, b) => b.score - a.score);
 
   return {
     extractedKeywords,
     lostMatches: lostMatches.slice(0, 5),
+    foundMatches: foundMatches.slice(0, 5),
     bulletinDuplicates: bulletinDuplicates.slice(0, 3),
+    lostDuplicates: lostDuplicates.slice(0, 3),
   };
+}
+
+export function findMatchingPostsForBulletin(
+  draft: {
+    title: string;
+    body: string;
+    location: string;
+    category?: ItemCategory | null;
+  },
+  allPosts: Post[],
+  currentUserId?: string
+): KeywordMatchAnalysis {
+  return findMatchingPostsForDraft('found', draft, allPosts, currentUserId);
 }

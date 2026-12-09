@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { dataBackend } from '../data/backend';
 import {
+  ChatThreadSummary,
   CreatePostInput,
   Fulfillment,
   NotificationItem,
@@ -12,17 +13,22 @@ import { useAuth } from './AuthContext';
 interface AppDataContextValue {
   posts: Post[];
   notifications: NotificationItem[];
+  chatThreads: ChatThreadSummary[];
   unreadCount: number;
+  unreadChatsCount: number;
   isLoadingPosts: boolean;
   isLoadingNotifications: boolean;
+  isLoadingChats: boolean;
   refreshPosts: () => Promise<void>;
   refreshNotifications: () => Promise<void>;
+  refreshChats: () => Promise<void>;
   createPost: (input: CreatePostInput) => Promise<Post>;
   updatePostStatus: (postId: string, status: PostStatus) => Promise<Post>;
   deletePost: (postId: string) => Promise<void>;
   fulfillPost: (post: Post, initialNote?: string) => Promise<Fulfillment>;
   markNotificationRead: (notificationId: string) => Promise<void>;
   markAllNotificationsRead: () => Promise<void>;
+  markChatRead: (fulfillmentId: string) => Promise<void>;
 }
 
 const AppDataContext = createContext<AppDataContextValue | null>(null);
@@ -31,8 +37,10 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
   const { user } = useAuth();
   const [posts, setPosts] = useState<Post[]>([]);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [chatThreads, setChatThreads] = useState<ChatThreadSummary[]>([]);
   const [isLoadingPosts, setIsLoadingPosts] = useState(true);
   const [isLoadingNotifications, setIsLoadingNotifications] = useState(false);
+  const [isLoadingChats, setIsLoadingChats] = useState(false);
 
   const refreshPosts = useCallback(async () => {
     if (!user) {
@@ -63,10 +71,26 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
     }
   }, [user]);
 
+  const refreshChats = useCallback(async () => {
+    if (!user) {
+      setChatThreads([]);
+      setIsLoadingChats(false);
+      return;
+    }
+    setIsLoadingChats(true);
+    try {
+      const list = await dataBackend.listChatThreads(user);
+      setChatThreads(list);
+    } finally {
+      setIsLoadingChats(false);
+    }
+  }, [user]);
+
   useEffect(() => {
     if (!user) {
       setPosts([]);
       setNotifications([]);
+      setChatThreads([]);
       setIsLoadingPosts(false);
       return undefined;
     }
@@ -74,16 +98,23 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
     setIsLoadingPosts(true);
     void refreshPosts();
     void refreshNotifications();
+    void refreshChats();
 
-    const unsubscribe = dataBackend.subscribeToNotifications(user.id, () => {
+    const unsubNotifications = dataBackend.subscribeToNotifications(user.id, () => {
       void refreshNotifications();
       void refreshPosts();
     });
 
+    const unsubChats = dataBackend.subscribeToChats(user.id, () => {
+      void refreshChats();
+      void refreshPosts();
+    });
+
     return () => {
-      unsubscribe();
+      unsubNotifications();
+      unsubChats();
     };
-  }, [user, refreshPosts, refreshNotifications]);
+  }, [user, refreshPosts, refreshNotifications, refreshChats]);
 
   const createPost = useCallback(
     async (input: CreatePostInput): Promise<Post> => {
@@ -117,6 +148,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       await dataBackend.deletePost(user, postId);
       setPosts((prev) => prev.filter((p) => p.id !== postId));
       setNotifications((prev) => prev.filter((n) => n.postId !== postId));
+      setChatThreads((prev) => prev.filter((c) => c.fulfillment.postId !== postId));
     },
     [user]
   );
@@ -127,9 +159,10 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
         throw new Error('Sign in required to fulfill a request.');
       }
       const fulfillment = await dataBackend.createOrGetFulfillment(user, post, initialNote);
+      await refreshChats();
       return fulfillment;
     },
-    [user]
+    [user, refreshChats]
   );
 
   const markNotificationRead = useCallback(
@@ -153,41 +186,71 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
     await dataBackend.markAllNotificationsRead(user.id);
   }, [user]);
 
+  const markChatRead = useCallback(
+    async (fulfillmentId: string): Promise<void> => {
+      if (!user) {
+        return;
+      }
+      setChatThreads((prev) =>
+        prev.map((c) =>
+          c.fulfillment.id === fulfillmentId ? { ...c, unreadCount: 0 } : c
+        )
+      );
+      await dataBackend.markChatRead(user.id, fulfillmentId);
+    },
+    [user]
+  );
+
   const unreadCount = useMemo(
     () => notifications.filter((n) => !n.isRead).length,
     [notifications]
+  );
+
+  const unreadChatsCount = useMemo(
+    () => chatThreads.reduce((sum, thread) => sum + thread.unreadCount, 0),
+    [chatThreads]
   );
 
   const value = useMemo<AppDataContextValue>(
     () => ({
       posts,
       notifications,
+      chatThreads,
       unreadCount,
+      unreadChatsCount,
       isLoadingPosts,
       isLoadingNotifications,
+      isLoadingChats,
       refreshPosts,
       refreshNotifications,
+      refreshChats,
       createPost,
       updatePostStatus,
       deletePost,
       fulfillPost,
       markNotificationRead,
       markAllNotificationsRead,
+      markChatRead,
     }),
     [
       posts,
       notifications,
+      chatThreads,
       unreadCount,
+      unreadChatsCount,
       isLoadingPosts,
       isLoadingNotifications,
+      isLoadingChats,
       refreshPosts,
       refreshNotifications,
+      refreshChats,
       createPost,
       updatePostStatus,
       deletePost,
       fulfillPost,
       markNotificationRead,
       markAllNotificationsRead,
+      markChatRead,
     ]
   );
 

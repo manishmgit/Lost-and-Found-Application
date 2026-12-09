@@ -239,10 +239,13 @@ create table if not exists public.messages (
   fulfillment_id uuid not null references public.fulfillments(id) on delete cascade,
   sender_id uuid references public.profiles(id) on delete set null,
   sender_username text not null,
-  body text not null,
+  body text not null default '',
+  image_url text,
   is_system boolean not null default false,
   created_at timestamptz not null default now()
 );
+
+alter table public.messages add column if not exists image_url text;
 
 create index if not exists messages_fulfillment_created_idx
   on public.messages (fulfillment_id, created_at asc);

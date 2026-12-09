@@ -55,10 +55,7 @@ export default function NotificationsTab() {
     if (kind === 'fulfill_request') {
       return 'Fulfill Request';
     }
-    if (kind === 'item_returned') {
-      return 'Item Returned';
-    }
-    return 'Chat Update';
+    return 'Item Returned';
   };
 
   const renderHeader = () => (
@@ -69,7 +66,7 @@ export default function NotificationsTab() {
             Notifications
           </Text>
           <Text style={[styles.subtitle, { color: colors.textSecondary, fontFamily: FONTS.regular }]}>
-            Fulfill Request pings and handoff chat updates linked to your posts.
+            Incoming Fulfill Request alerts and item return status updates.
           </Text>
         </View>
 
@@ -112,7 +109,7 @@ export default function NotificationsTab() {
           No notifications yet
         </Text>
         <Text style={[styles.emptyBody, { color: colors.textSecondary, fontFamily: FONTS.regular }]}>
-          When someone selects Fulfill Request on your post or sends an update in a handoff thread, it will appear here.
+          When someone selects Fulfill Request on your post or an item is marked returned, the alert will appear here.
         </Text>
       </View>
     );

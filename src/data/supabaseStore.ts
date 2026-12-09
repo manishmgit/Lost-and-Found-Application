@@ -1,8 +1,10 @@
 import {
   ChatMessage,
+  ChatThreadSummary,
   CreatePostInput,
   Fulfillment,
   ItemCategory,
+  LocalImageInput,
   NotificationItem,
   NotificationKind,
   Post,
@@ -18,8 +20,9 @@ import {
   validatePassword,
   validateUsernameFormat,
 } from '../utils/validation';
+import { buildChatThreadSummaries } from './chatHelpers';
 import { DataBackend } from './dataTypes';
-import { localBackend } from './localStore';
+import { getChatReadMap, localBackend, setChatReadTimestamp } from './localStore';
 import { getSupabaseClient } from './supabaseClient';
 
 interface DbProfileRow {
@@ -78,6 +81,7 @@ interface DbMessageRow {
   sender_id: string | null;
   sender_username: string;
   body: string;
+  image_url: string | null;
   is_system: boolean;
   created_at: string;
 }
@@ -138,6 +142,7 @@ function mapMessage(row: DbMessageRow): ChatMessage {
     senderId: row.sender_id,
     senderUsername: row.sender_username,
     body: row.body,
+    imageUrl: row.image_url ?? null,
     isSystem: row.is_system,
     createdAt: row.created_at,
   };
@@ -149,6 +154,30 @@ function requireClient() {
     throw new Error('Supabase client is not configured.');
   }
   return client;
+}
+
+async function uploadImageToItemImagesBucket(
+  userId: string,
+  image: LocalImageInput,
+  namePrefix: string
+): Promise<string> {
+  const supabase = requireClient();
+  const prepared = await prepareImageBlobForUpload(image);
+  const path = `${userId}/${namePrefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${prepared.extension}`;
+
+  const { error: uploadError } = await supabase.storage
+    .from('item-images')
+    .upload(path, prepared.blob, {
+      contentType: prepared.contentType,
+      upsert: false,
+    });
+
+  if (uploadError) {
+    throw new Error(`Image upload failed: ${uploadError.message}`);
+  }
+
+  const { data: urlData } = supabase.storage.from('item-images').getPublicUrl(path);
+  return urlData.publicUrl;
 }
 
 export const supabaseBackend: DataBackend = {
@@ -386,23 +415,12 @@ export const supabaseBackend: DataBackend = {
     const uploadedUrls: string[] = [];
 
     for (let idx = 0; idx < input.imageFiles.length; idx += 1) {
-      const img = input.imageFiles[idx];
-      const prepared = await prepareImageBlobForUpload(img);
-      const path = `${user.id}/${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 8)}.${prepared.extension}`;
-
-      const { error: uploadError } = await supabase.storage
-        .from('item-images')
-        .upload(path, prepared.blob, {
-          contentType: prepared.contentType,
-          upsert: false,
-        });
-
-      if (uploadError) {
-        throw new Error(`Image upload failed: ${uploadError.message}`);
-      }
-
-      const { data: urlData } = supabase.storage.from('item-images').getPublicUrl(path);
-      uploadedUrls.push(urlData.publicUrl);
+      const publicUrl = await uploadImageToItemImagesBucket(
+        user.id,
+        input.imageFiles[idx],
+        `post-${idx}`
+      );
+      uploadedUrls.push(publicUrl);
     }
 
     const { data, error } = await supabase
@@ -479,7 +497,7 @@ export const supabaseBackend: DataBackend = {
     if (existingRow) {
       const existing = mapFulfillment(existingRow as DbFulfillmentRow);
       if (trimmedNote) {
-        await supabaseBackend.sendMessage(finder, existing, post, trimmedNote);
+        await supabaseBackend.sendMessage(finder, existing, post, trimmedNote, null);
       }
       return existing;
     }
@@ -512,8 +530,11 @@ export const supabaseBackend: DataBackend = {
       sender_id: finder.id,
       sender_username: finder.username,
       body: starterBody,
+      image_url: null,
       is_system: false,
     });
+
+    await setChatReadTimestamp(finder.id, fulfillment.id, new Date().toISOString());
 
     await supabase.from('notifications').insert({
       recipient_id: post.authorId,
@@ -551,12 +572,53 @@ export const supabaseBackend: DataBackend = {
     return { fulfillment, post };
   },
 
+  async listChatThreads(user: UserProfile): Promise<ChatThreadSummary[]> {
+    const supabase = requireClient();
+    const { data: fulfillmentRows, error } = await supabase
+      .from('fulfillments')
+      .select('*')
+      .or(`post_owner_id.eq.${user.id},finder_id.eq.${user.id}`)
+      .order('updated_at', { ascending: false });
+
+    if (error) {
+      throw new Error(error.message);
+    }
+
+    const fulfillments = ((fulfillmentRows || []) as DbFulfillmentRow[]).map(mapFulfillment);
+    if (fulfillments.length === 0) {
+      return [];
+    }
+
+    const postIds = Array.from(new Set(fulfillments.map((f) => f.postId)));
+    const fulfillmentIds = fulfillments.map((f) => f.id);
+
+    const [{ data: postRows }, { data: messageRows }, readMap] = await Promise.all([
+      supabase.from('posts').select('*').in('id', postIds),
+      supabase
+        .from('messages')
+        .select('*')
+        .in('fulfillment_id', fulfillmentIds)
+        .order('created_at', { ascending: true }),
+      getChatReadMap(user.id),
+    ]);
+
+    const posts = ((postRows || []) as DbPostRow[]).map(mapPost);
+    const messages = ((messageRows || []) as DbMessageRow[]).map(mapMessage);
+
+    return buildChatThreadSummaries(user, fulfillments, posts, messages, readMap);
+  },
+
+  async markChatRead(userId: string, fulfillmentId: string): Promise<void> {
+    await setChatReadTimestamp(userId, fulfillmentId, new Date().toISOString());
+  },
+
   async listNotifications(userId: string): Promise<NotificationItem[]> {
     const supabase = requireClient();
     const { data, error } = await supabase
       .from('notifications')
       .select('*')
       .eq('recipient_id', userId)
+      .in('kind', ['fulfill_request', 'item_returned'])
       .order('created_at', { ascending: false });
 
     if (error) {
@@ -600,15 +662,21 @@ export const supabaseBackend: DataBackend = {
   async sendMessage(
     sender: UserProfile,
     fulfillment: Fulfillment,
-    post: Post | null,
-    body: string
+    _post: Post | null,
+    body: string,
+    image?: LocalImageInput | null
   ): Promise<ChatMessage> {
     const supabase = requireClient();
     const trimmed = body.trim();
-    if (!trimmed) {
-      throw new Error('Message cannot be empty.');
+    if (!trimmed && !image) {
+      throw new Error('Enter a message or attach a photo.');
     }
 
+    const uploadedImageUrl = image
+      ? await uploadImageToItemImagesBucket(sender.id, image, `chat-${fulfillment.id}`)
+      : null;
+
+    const nowIso = new Date().toISOString();
     const { data: msgRow, error: msgError } = await supabase
       .from('messages')
       .insert({
@@ -616,6 +684,7 @@ export const supabaseBackend: DataBackend = {
         sender_id: sender.id,
         sender_username: sender.username,
         body: trimmed,
+        image_url: uploadedImageUrl,
         is_system: false,
       })
       .select('*')
@@ -627,24 +696,10 @@ export const supabaseBackend: DataBackend = {
 
     await supabase
       .from('fulfillments')
-      .update({ updated_at: new Date().toISOString() })
+      .update({ updated_at: nowIso })
       .eq('id', fulfillment.id);
 
-    const recipientId =
-      sender.id === fulfillment.finderId ? fulfillment.postOwnerId : fulfillment.finderId;
-
-    await supabase.from('notifications').insert({
-      recipient_id: recipientId,
-      sender_id: sender.id,
-      sender_username: sender.username,
-      post_id: fulfillment.postId,
-      fulfillment_id: fulfillment.id,
-      kind: 'new_message',
-      post_title: post?.title || 'Lost Item Thread',
-      post_thumbnail: post?.imageUrls[0] ?? null,
-      preview_text: trimmed,
-      is_read: false,
-    });
+    await setChatReadTimestamp(sender.id, fulfillment.id, nowIso);
 
     return mapMessage(msgRow as DbMessageRow);
   },
@@ -699,6 +754,8 @@ export const supabaseBackend: DataBackend = {
 
     const resolvedPost = updatedPostRow ? mapPost(updatedPostRow as DbPostRow) : post;
 
+    await setChatReadTimestamp(owner.id, fulfillment.id, nowIso);
+
     await supabase.from('notifications').insert({
       recipient_id: fulfillment.finderId,
       sender_id: owner.id,
@@ -723,6 +780,40 @@ export const supabaseBackend: DataBackend = {
     const supabase = requireClient();
     const channel = supabase
       .channel(`notifications:${userId}`)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'notifications',
+          filter: `recipient_id=eq.${userId}`,
+        },
+        () => {
+          onUpdate();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  },
+
+  subscribeToChats(userId: string, onUpdate: () => void): () => void {
+    const supabase = requireClient();
+    const channel = supabase
+      .channel(`chats:${userId}`)
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'messages',
+        },
+        () => {
+          onUpdate();
+        }
+      )
       .on(
         'postgres_changes',
         {

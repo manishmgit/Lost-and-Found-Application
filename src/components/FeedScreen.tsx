@@ -122,232 +122,223 @@ export function FeedScreen({ section }: FeedScreenProps) {
       : 'Items found across the RNSIT campus. Search by keyword or location before posting.';
   const createLabel = section === 'lost' ? 'Report Lost Item' : 'Post Found Item';
 
-  const renderHeader = () => (
-    <View style={styles.headerContainer}>
-      <View style={styles.titleRow}>
-        <View style={styles.titleCopy}>
-          <Text style={[styles.pageTitle, { color: colors.textPrimary, fontFamily: FONTS.bold }]}>
-            {headingTitle}
-          </Text>
-          <Text style={[styles.pageSubtitle, { color: colors.textSecondary, fontFamily: FONTS.regular }]}>
-            {headingSubtitle}
-          </Text>
-        </View>
-
-        {!isDesktop ? (
-          <Pressable
-            onPress={() => router.push(`/create?section=${section}`)}
-            style={({ pressed }) => [
-              styles.mobileCreateBtn,
-              {
-                backgroundColor: colors.accent,
-                opacity: pressed ? 0.88 : 1,
-              },
-            ]}
-          >
-            <Feather name="plus" size={16} color={colors.accentTextOnFill} />
-            <Text
-              style={[
-                styles.mobileCreateBtnText,
-                { color: colors.accentTextOnFill, fontFamily: FONTS.semiBold },
-              ]}
-            >
-              Create Post
-            </Text>
-          </Pressable>
-        ) : (
-          <Pressable
-            onPress={() => router.push(`/create?section=${section}`)}
-            style={({ pressed }) => [
-              styles.desktopCreateBtn,
-              {
-                backgroundColor: colors.accent,
-                opacity: pressed ? 0.88 : 1,
-              },
-            ]}
-          >
-            <Feather name="plus" size={16} color={colors.accentTextOnFill} />
-            <Text
-              style={[
-                styles.mobileCreateBtnText,
-                { color: colors.accentTextOnFill, fontFamily: FONTS.semiBold },
-              ]}
-            >
-              {createLabel}
-            </Text>
-          </Pressable>
-        )}
-      </View>
-
-      <View style={styles.searchToolbar}>
-        <View
-          style={[
-            styles.searchBox,
-            {
-              backgroundColor: colors.card,
-              borderColor: colors.border,
-            },
-          ]}
-        >
-          <Feather name="search" size={16} color={colors.textSecondary} />
-          <TextInput
-            value={searchQuery}
-            onChangeText={setSearchQuery}
-            placeholder="Search by item, description, block, or u/username..."
-            placeholderTextColor={colors.textSecondary}
-            style={[
-              styles.searchInput,
-              {
-                color: colors.textPrimary,
-                fontFamily: FONTS.regular,
-              },
-            ]}
-          />
-          {searchQuery ? (
-            <Pressable
-              onPress={() => setSearchQuery('')}
-              hitSlop={8}
-              accessibilityLabel="Clear search"
-            >
-              <Feather name="x" size={15} color={colors.textSecondary} />
-            </Pressable>
-          ) : null}
-        </View>
-
-        <View style={styles.statusFilterRow}>
-          {(['all', 'open', 'resolved'] as StatusFilter[]).map((statusOption) => {
-            const active = statusFilter === statusOption;
-            const label =
-              statusOption === 'all' ? 'All' : statusOption === 'open' ? 'Open' : 'Resolved';
-            return (
-              <Pressable
-                key={statusOption}
-                onPress={() => setStatusFilter(statusOption)}
-                style={[
-                  styles.statusChip,
-                  {
-                    backgroundColor: active ? colors.accentTint : colors.card,
-                    borderColor: active ? colors.accent : colors.border,
-                  },
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.statusChipText,
-                    {
-                      color: active ? colors.accent : colors.textSecondary,
-                      fontFamily: active ? FONTS.semiBold : FONTS.medium,
-                    },
-                  ]}
-                >
-                  {label}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
-      </View>
-
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.locationStripContent}
-      >
-        {['All', ...RNSIT_LOCATIONS].map((loc) => {
-          const active = selectedLocation === loc;
-          const label = loc === 'All' ? 'All Locations' : loc;
-          return (
-            <Pressable
-              key={loc}
-              onPress={() => setSelectedLocation(loc)}
-              style={[
-                styles.locationChip,
-                {
-                  backgroundColor: active ? colors.accent : colors.card,
-                  borderColor: active ? colors.accent : colors.border,
-                },
-              ]}
-            >
-              <Text
-                style={[
-                  styles.locationChipText,
-                  {
-                    color: active ? colors.accentTextOnFill : colors.textSecondary,
-                    fontFamily: active ? FONTS.semiBold : FONTS.medium,
-                  },
-                ]}
-              >
-                {label}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </ScrollView>
-    </View>
-  );
-
-  const renderEmpty = () => {
-    if (isLoadingPosts) {
-      return (
-        <View style={[styles.emptyBox, { backgroundColor: colors.card, borderColor: colors.border }]}>
-          <ActivityIndicator color={colors.accent} />
-          <Text style={[styles.emptyTitle, { color: colors.textPrimary, fontFamily: FONTS.medium }]}>
-            Loading campus posts...
-          </Text>
-        </View>
-      );
-    }
-
-    const hasFilters =
-      searchQuery.trim().length > 0 || selectedLocation !== 'All' || statusFilter !== 'all';
-
-    return (
-      <View style={[styles.emptyBox, { backgroundColor: colors.card, borderColor: colors.border }]}>
-        <Text style={[styles.emptyTitle, { color: colors.textPrimary, fontFamily: FONTS.semiBold }]}>
-          {hasFilters
-            ? 'No matching posts found'
-            : section === 'lost'
-              ? 'No lost item requests yet'
-              : 'No found item posts yet'}
-        </Text>
-        <Text style={[styles.emptyBody, { color: colors.textSecondary, fontFamily: FONTS.regular }]}>
-          {hasFilters
-            ? 'Try adjusting your search keywords, status filter, or campus location.'
-            : 'Use the Create Post button to share the first item report for RNSIT students.'}
-        </Text>
-        {hasFilters ? (
-          <Pressable
-            onPress={() => {
-              setSearchQuery('');
-              setSelectedLocation('All');
-              setStatusFilter('all');
-            }}
-            style={[
-              styles.clearBtn,
-              { backgroundColor: colors.panel, borderColor: colors.border },
-            ]}
-          >
-            <Text style={[styles.clearBtnText, { color: colors.textPrimary, fontFamily: FONTS.medium }]}>
-              Clear filters
-            </Text>
-          </Pressable>
-        ) : null}
-      </View>
-    );
-  };
+  const hasFilters =
+    searchQuery.trim().length > 0 || selectedLocation !== 'All' || statusFilter !== 'all';
 
   return (
     <View style={[styles.screen, { backgroundColor: colors.background }]}>
+      <View
+        style={[
+          styles.persistentHeaderWrap,
+          {
+            paddingHorizontal: isDesktop ? 32 : 16,
+            paddingTop: isDesktop ? 24 : 16,
+            borderBottomColor: colors.border,
+          },
+        ]}
+      >
+        <View style={styles.headerContainer}>
+          <View style={styles.titleRow}>
+            <View style={styles.titleCopy}>
+              <Text style={[styles.pageTitle, { color: colors.textPrimary, fontFamily: FONTS.bold }]}>
+                {headingTitle}
+              </Text>
+              <Text
+                style={[
+                  styles.pageSubtitle,
+                  { color: colors.textSecondary, fontFamily: FONTS.regular },
+                ]}
+              >
+                {headingSubtitle}
+              </Text>
+            </View>
+
+            <Pressable
+              onPress={() => router.push(`/create?section=${section}`)}
+              style={({ pressed }) => [
+                isDesktop ? styles.desktopCreateBtn : styles.mobileCreateBtn,
+                {
+                  backgroundColor: colors.accent,
+                  opacity: pressed ? 0.88 : 1,
+                },
+              ]}
+            >
+              <Feather name="plus" size={16} color={colors.accentTextOnFill} />
+              <Text
+                style={[
+                  styles.mobileCreateBtnText,
+                  { color: colors.accentTextOnFill, fontFamily: FONTS.semiBold },
+                ]}
+              >
+                {isDesktop ? createLabel : 'Create Post'}
+              </Text>
+            </Pressable>
+          </View>
+
+          <View style={styles.searchToolbar}>
+            <View
+              style={[
+                styles.searchBox,
+                {
+                  backgroundColor: colors.card,
+                  borderColor: colors.border,
+                },
+              ]}
+            >
+              <Feather name="search" size={16} color={colors.textSecondary} />
+              <TextInput
+                value={searchQuery}
+                onChangeText={setSearchQuery}
+                placeholder="Search by item, description, block, or u/username..."
+                placeholderTextColor={colors.textSecondary}
+                autoCorrect={false}
+                autoCapitalize="none"
+                returnKeyType="search"
+                style={[
+                  styles.searchInput,
+                  {
+                    color: colors.textPrimary,
+                    fontFamily: FONTS.regular,
+                  },
+                ]}
+              />
+              {searchQuery ? (
+                <Pressable
+                  onPress={() => setSearchQuery('')}
+                  hitSlop={8}
+                  accessibilityLabel="Clear search"
+                >
+                  <Feather name="x" size={15} color={colors.textSecondary} />
+                </Pressable>
+              ) : null}
+            </View>
+
+            <View style={styles.statusFilterRow}>
+              {(['all', 'open', 'resolved'] as StatusFilter[]).map((statusOption) => {
+                const active = statusFilter === statusOption;
+                const label =
+                  statusOption === 'all' ? 'All' : statusOption === 'open' ? 'Open' : 'Resolved';
+                return (
+                  <Pressable
+                    key={statusOption}
+                    onPress={() => setStatusFilter(statusOption)}
+                    style={[
+                      styles.statusChip,
+                      {
+                        backgroundColor: active ? colors.accentTint : colors.card,
+                        borderColor: active ? colors.accent : colors.border,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.statusChipText,
+                        {
+                          color: active ? colors.accent : colors.textSecondary,
+                          fontFamily: active ? FONTS.semiBold : FONTS.medium,
+                        },
+                      ]}
+                    >
+                      {label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+
+          <ScrollView
+            horizontal
+            keyboardShouldPersistTaps="handled"
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.locationStripContent}
+          >
+            {['All', ...RNSIT_LOCATIONS].map((loc) => {
+              const active = selectedLocation === loc;
+              const label = loc === 'All' ? 'All Locations' : loc;
+              return (
+                <Pressable
+                  key={loc}
+                  onPress={() => setSelectedLocation(loc)}
+                  style={[
+                    styles.locationChip,
+                    {
+                      backgroundColor: active ? colors.accent : colors.card,
+                      borderColor: active ? colors.accent : colors.border,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.locationChipText,
+                      {
+                        color: active ? colors.accentTextOnFill : colors.textSecondary,
+                        fontFamily: active ? FONTS.semiBold : FONTS.medium,
+                      },
+                    ]}
+                  >
+                    {label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        </View>
+      </View>
+
       <FlatList
+        style={styles.feedList}
         data={filteredPosts}
         keyExtractor={(item) => item.id}
-        ListHeaderComponent={renderHeader}
-        ListEmptyComponent={renderEmpty}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        ListEmptyComponent={
+          isLoadingPosts ? (
+            <View style={[styles.emptyBox, { backgroundColor: colors.card, borderColor: colors.border }]}>
+              <ActivityIndicator color={colors.accent} />
+              <Text style={[styles.emptyTitle, { color: colors.textPrimary, fontFamily: FONTS.medium }]}>
+                Loading campus posts...
+              </Text>
+            </View>
+          ) : (
+            <View style={[styles.emptyBox, { backgroundColor: colors.card, borderColor: colors.border }]}>
+              <Text style={[styles.emptyTitle, { color: colors.textPrimary, fontFamily: FONTS.semiBold }]}>
+                {hasFilters
+                  ? 'No matching posts found'
+                  : section === 'lost'
+                    ? 'No lost item requests yet'
+                    : 'No found item posts yet'}
+              </Text>
+              <Text style={[styles.emptyBody, { color: colors.textSecondary, fontFamily: FONTS.regular }]}>
+                {hasFilters
+                  ? 'Try adjusting your search keywords, status filter, or campus location.'
+                  : 'Use the Create Post button to share the first item report for RNSIT students.'}
+              </Text>
+              {hasFilters ? (
+                <Pressable
+                  onPress={() => {
+                    setSearchQuery('');
+                    setSelectedLocation('All');
+                    setStatusFilter('all');
+                  }}
+                  style={[
+                    styles.clearBtn,
+                    { backgroundColor: colors.panel, borderColor: colors.border },
+                  ]}
+                >
+                  <Text style={[styles.clearBtnText, { color: colors.textPrimary, fontFamily: FONTS.medium }]}>
+                    Clear filters
+                  </Text>
+                </Pressable>
+              ) : null}
+            </View>
+          )
+        }
         contentContainerStyle={[
           styles.listContent,
           {
             paddingHorizontal: isDesktop ? 32 : 16,
-            paddingTop: isDesktop ? 24 : 16,
+            paddingTop: 14,
             paddingBottom: 36,
           },
         ]}
@@ -406,13 +397,22 @@ const styles = StyleSheet.create({
     flex: 1,
     width: '100%',
   },
+  persistentHeaderWrap: {
+    width: '100%',
+    maxWidth: 860,
+    paddingBottom: 12,
+    borderBottomWidth: 1,
+  },
+  feedList: {
+    flex: 1,
+    width: '100%',
+  },
   listContent: {
     width: '100%',
     maxWidth: 860,
   },
   headerContainer: {
-    gap: 14,
-    marginBottom: 16,
+    gap: 12,
   },
   titleRow: {
     flexDirection: 'row',

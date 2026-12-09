@@ -18,6 +18,7 @@ const TAB_CONFIG: Record<
 > = {
   lost: { label: 'Lost Items', icon: 'search' },
   bulletin: { label: 'Bulletin', icon: 'clipboard' },
+  chats: { label: 'Chats', icon: 'message-square' },
   notifications: { label: 'Notifications', icon: 'bell' },
   profile: { label: 'Profile', icon: 'user' },
 };
@@ -25,7 +26,7 @@ const TAB_CONFIG: Record<
 function MobileBottomTabBar({ state, emitter, navigateToTab }: CustomTabBarProps) {
   const insets = useSafeAreaInsets();
   const { colors } = useTheme();
-  const { unreadCount } = useAppData();
+  const { unreadCount, unreadChatsCount } = useAppData();
 
   return (
     <View
@@ -45,6 +46,12 @@ function MobileBottomTabBar({ state, emitter, navigateToTab }: CustomTabBarProps
           icon: 'circle' as const,
         };
         const tint = focused ? colors.accent : colors.textSecondary;
+        const badgeCount =
+          route.name === 'notifications'
+            ? unreadCount
+            : route.name === 'chats'
+              ? unreadChatsCount
+              : 0;
 
         const onPress = () => {
           const event = emitter.emit({
@@ -66,8 +73,8 @@ function MobileBottomTabBar({ state, emitter, navigateToTab }: CustomTabBarProps
             style={styles.mobileTabItem}
           >
             <View style={styles.iconWrap}>
-              <Feather name={cfg.icon} size={20} color={tint} />
-              {route.name === 'notifications' && unreadCount > 0 ? (
+              <Feather name={cfg.icon} size={19} color={tint} />
+              {badgeCount > 0 ? (
                 <View
                   style={[
                     styles.mobileUnreadBadge,
@@ -80,7 +87,7 @@ function MobileBottomTabBar({ state, emitter, navigateToTab }: CustomTabBarProps
                       { color: colors.accentTextOnFill, fontFamily: FONTS.bold },
                     ]}
                   >
-                    {unreadCount > 9 ? '9+' : unreadCount}
+                    {badgeCount > 9 ? '9+' : badgeCount}
                   </Text>
                 </View>
               ) : null}
@@ -123,6 +130,7 @@ export default function TabsLayout() {
         >
           <Tabs.Screen name="lost" options={{ title: 'Lost Items' }} />
           <Tabs.Screen name="bulletin" options={{ title: 'Bulletin' }} />
+          <Tabs.Screen name="chats" options={{ title: 'Chats' }} />
           <Tabs.Screen name="notifications" options={{ title: 'Notifications' }} />
           <Tabs.Screen name="profile" options={{ title: 'Profile' }} />
         </Tabs>
@@ -143,7 +151,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     borderTopWidth: 1,
     paddingTop: 8,
-    paddingHorizontal: 4,
+    paddingHorizontal: 2,
   },
   mobileTabItem: {
     flex: 1,
@@ -175,7 +183,7 @@ const styles = StyleSheet.create({
     lineHeight: 12,
   },
   mobileTabLabel: {
-    fontSize: 11,
-    lineHeight: 14,
+    fontSize: 10,
+    lineHeight: 13,
   },
 });

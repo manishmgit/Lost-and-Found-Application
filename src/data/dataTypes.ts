@@ -1,7 +1,9 @@
 import {
   ChatMessage,
+  ChatThreadSummary,
   CreatePostInput,
   Fulfillment,
+  LocalImageInput,
   NotificationItem,
   Post,
   PostSection,
@@ -37,6 +39,8 @@ export interface DataBackend {
     user: UserProfile,
     fulfillmentId: string
   ) => Promise<{ fulfillment: Fulfillment; post: Post | null } | null>;
+  listChatThreads: (user: UserProfile) => Promise<ChatThreadSummary[]>;
+  markChatRead: (userId: string, fulfillmentId: string) => Promise<void>;
   listNotifications: (userId: string) => Promise<NotificationItem[]>;
   markNotificationRead: (userId: string, notificationId: string) => Promise<void>;
   markAllNotificationsRead: (userId: string) => Promise<void>;
@@ -45,7 +49,8 @@ export interface DataBackend {
     sender: UserProfile,
     fulfillment: Fulfillment,
     post: Post | null,
-    body: string
+    body: string,
+    image?: LocalImageInput | null
   ) => Promise<ChatMessage>;
   markItemReturned: (
     owner: UserProfile,
@@ -53,6 +58,10 @@ export interface DataBackend {
     post: Post | null
   ) => Promise<{ fulfillment: Fulfillment; post: Post | null; systemMessage: ChatMessage }>;
   subscribeToNotifications: (
+    userId: string,
+    onUpdate: () => void
+  ) => () => void;
+  subscribeToChats: (
     userId: string,
     onUpdate: () => void
   ) => () => void;

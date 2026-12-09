@@ -71,8 +71,19 @@ export interface ChatMessage {
   senderId: string | null;
   senderUsername: string;
   body: string;
+  imageUrl?: string | null;
   isSystem: boolean;
   createdAt: string;
+}
+
+export interface ChatThreadSummary {
+  fulfillment: Fulfillment;
+  post: Post | null;
+  otherUsername: string;
+  lastMessageText: string;
+  lastMessageIsPhoto: boolean;
+  lastMessageAt: string;
+  unreadCount: number;
 }
 
 export interface KeywordMatchCandidate {
@@ -85,7 +96,9 @@ export interface KeywordMatchCandidate {
 export interface KeywordMatchAnalysis {
   extractedKeywords: string[];
   lostMatches: KeywordMatchCandidate[];
+  foundMatches: KeywordMatchCandidate[];
   bulletinDuplicates: KeywordMatchCandidate[];
+  lostDuplicates: KeywordMatchCandidate[];
 }
 
 export interface CreatePostInput {

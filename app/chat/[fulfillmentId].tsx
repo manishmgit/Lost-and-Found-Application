@@ -1,5 +1,6 @@
 import { Feather } from '@expo/vector-icons';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import * as ImagePicker from 'expo-image-picker';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -15,6 +16,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
+import { ImageLightboxModal } from '../../src/components/ImageLightboxModal';
 import { ResponsiveShell } from '../../src/components/ResponsiveShell';
 import { SafeImage } from '../../src/components/SafeImage';
 import { CHAT_QUICK_LOCATION_CHIPS } from '../../src/constants/campus';
@@ -23,15 +25,17 @@ import { useAuth } from '../../src/context/AuthContext';
 import { useTheme } from '../../src/context/ThemeContext';
 import { dataBackend } from '../../src/data/backend';
 import { FONTS, RADII } from '../../src/theme/tokens';
-import { ChatMessage, Fulfillment, Post } from '../../src/types/models';
+import { ChatMessage, Fulfillment, LocalImageInput, Post } from '../../src/types/models';
 import { formatMessageTimestamp } from '../../src/utils/time';
 
 function AnimatedMessageBubble({
   message,
   isMine,
+  onOpenImage,
 }: {
   message: ChatMessage;
   isMine: boolean;
+  onOpenImage: (uri: string) => void;
 }) {
   const { colors } = useTheme();
   const anim = useRef(new Animated.Value(0)).current;
@@ -111,14 +115,31 @@ function AnimatedMessageBubble({
           </Text>
         ) : null}
 
-        <Text
-          style={[
-            styles.msgBody,
-            { color: colors.textPrimary, fontFamily: FONTS.regular },
-          ]}
-        >
-          {message.body}
-        </Text>
+        {message.imageUrl ? (
+          <Pressable
+            onPress={() => onOpenImage(message.imageUrl!)}
+            accessibilityLabel="View full-screen chat photo"
+            style={[styles.chatImageWrap, { borderColor: colors.border }]}
+          >
+            <SafeImage
+              uri={message.imageUrl}
+              resizeMode="cover"
+              style={styles.chatImage}
+              containerStyle={styles.chatImage}
+            />
+          </Pressable>
+        ) : null}
+
+        {message.body.trim().length > 0 ? (
+          <Text
+            style={[
+              styles.msgBody,
+              { color: colors.textPrimary, fontFamily: FONTS.regular },
+            ]}
+          >
+            {message.body}
+          </Text>
+        ) : null}
 
         <Text
           style={[
@@ -141,19 +162,35 @@ export default function FulfillmentChatScreen() {
 
   const { colors } = useTheme();
   const { user } = useAuth();
-  const { refreshPosts, refreshNotifications } = useAppData();
+  const { refreshPosts, refreshNotifications, refreshChats, markChatRead } = useAppData();
 
   const [fulfillment, setFulfillment] = useState<Fulfillment | null>(null);
   const [linkedPost, setLinkedPost] = useState<Post | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [draftText, setDraftText] = useState('');
+  const [pendingImage, setPendingImage] = useState<LocalImageInput | null>(null);
+  const [showMobilePickerOptions, setShowMobilePickerOptions] = useState(false);
+  const [lightboxImage, setLightboxImage] = useState<string | null>(null);
   const [isSending, setIsSending] = useState(false);
   const [isMarkingReturned, setIsMarkingReturned] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const listRef = useRef<FlatList<ChatMessage>>(null);
   const clearAfterEnterRef = useRef(false);
+  const isScreenFocusedRef = useRef(false);
+
+  useFocusEffect(
+    useCallback(() => {
+      isScreenFocusedRef.current = true;
+      if (user && fulfillmentId) {
+        void markChatRead(fulfillmentId);
+      }
+      return () => {
+        isScreenFocusedRef.current = false;
+      };
+    }, [user, fulfillmentId, markChatRead])
+  );
 
   const loadThread = useCallback(async () => {
     if (!user || !fulfillmentId) {
@@ -172,13 +209,16 @@ export default function FulfillmentChatScreen() {
         setLinkedPost(ctx.post);
         const list = await dataBackend.listMessages(fulfillmentId);
         setMessages(list);
+        if (isScreenFocusedRef.current) {
+          await markChatRead(fulfillmentId);
+        }
       }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Could not load conversation.');
     } finally {
       setIsLoading(false);
     }
-  }, [user, fulfillmentId]);
+  }, [user, fulfillmentId, markChatRead]);
 
   useEffect(() => {
     setIsLoading(true);
@@ -199,6 +239,9 @@ export default function FulfillmentChatScreen() {
           }
           return [...prev, incoming];
         });
+        if (isScreenFocusedRef.current) {
+          void markChatRead(fulfillmentId);
+        }
       },
       () => {
         void loadThread();
@@ -208,36 +251,123 @@ export default function FulfillmentChatScreen() {
     return () => {
       unsubscribe();
     };
-  }, [fulfillmentId, user, loadThread]);
+  }, [fulfillmentId, user, loadThread, markChatRead]);
 
-  const sendBody = async (textToSend: string, clearComposer = false) => {
+  const sendPayload = async (
+    textToSend: string,
+    imageToSend: LocalImageInput | null,
+    clearComposer = false
+  ) => {
     if (!user || !fulfillment) {
       return;
     }
     const clean = textToSend.trim();
-    if (!clean || isSending) {
+    if ((!clean && !imageToSend) || isSending) {
       return;
     }
 
     if (clearComposer) {
       setDraftText('');
+      setPendingImage(null);
+      setShowMobilePickerOptions(false);
     }
     setIsSending(true);
     setErrorMsg(null);
     try {
-      const sent = await dataBackend.sendMessage(user, fulfillment, linkedPost, clean);
+      const sent = await dataBackend.sendMessage(
+        user,
+        fulfillment,
+        linkedPost,
+        clean,
+        imageToSend
+      );
       setMessages((prev) => (prev.some((m) => m.id === sent.id) ? prev : [...prev, sent]));
+      await refreshChats();
       setTimeout(() => {
         listRef.current?.scrollToEnd({ animated: true });
       }, 60);
     } catch (err) {
       if (clearComposer) {
         setDraftText(textToSend);
+        setPendingImage(imageToSend);
       }
       setErrorMsg(err instanceof Error ? err.message : 'Could not send message.');
     } finally {
       setIsSending(false);
     }
+  };
+
+  const pickChatImageFromLibrary = async () => {
+    setErrorMsg(null);
+    setShowMobilePickerOptions(false);
+
+    if (Platform.OS !== 'web') {
+      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permission.granted) {
+        setErrorMsg('Photo library permission is needed to attach a photo.');
+        return;
+      }
+    }
+
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      allowsMultipleSelection: false,
+      quality: 0.85,
+      base64: Platform.OS !== 'web',
+    });
+
+    if (result.canceled || !result.assets?.[0]) {
+      return;
+    }
+
+    const asset = result.assets[0];
+    setPendingImage({
+      uri: asset.uri,
+      name: asset.fileName ?? undefined,
+      mimeType: asset.mimeType ?? 'image/jpeg',
+      base64: asset.base64 ?? null,
+      width: asset.width,
+      height: asset.height,
+    });
+  };
+
+  const takeChatPhotoWithCamera = async () => {
+    setErrorMsg(null);
+    setShowMobilePickerOptions(false);
+
+    const permission = await ImagePicker.requestCameraPermissionsAsync();
+    if (!permission.granted) {
+      setErrorMsg('Camera permission is needed to capture a photo.');
+      return;
+    }
+
+    const result = await ImagePicker.launchCameraAsync({
+      mediaTypes: ['images'],
+      quality: 0.85,
+      base64: true,
+    });
+
+    if (result.canceled || !result.assets?.[0]) {
+      return;
+    }
+
+    const asset = result.assets[0];
+    setPendingImage({
+      uri: asset.uri,
+      name: asset.fileName ?? undefined,
+      mimeType: asset.mimeType ?? 'image/jpeg',
+      base64: asset.base64 ?? null,
+      width: asset.width,
+      height: asset.height,
+    });
+  };
+
+  const handleAttachButtonPress = () => {
+    if (Platform.OS === 'web') {
+      void pickChatImageFromLibrary();
+      return;
+    }
+    setShowMobilePickerOptions((prev) => !prev);
   };
 
   const handleMarkReturned = async () => {
@@ -259,6 +389,7 @@ export default function FulfillmentChatScreen() {
       );
       await refreshPosts();
       await refreshNotifications();
+      await refreshChats();
       setTimeout(() => {
         listRef.current?.scrollToEnd({ animated: true });
       }, 60);
@@ -288,8 +419,9 @@ export default function FulfillmentChatScreen() {
     if (nativeEvt.key === 'Enter' && !nativeEvt.shiftKey) {
       e.preventDefault?.();
       clearAfterEnterRef.current = true;
-      const snapshot = draftText;
-      void sendBody(snapshot, true);
+      const snapshotText = draftText;
+      const snapshotImage = pendingImage;
+      void sendPayload(snapshotText, snapshotImage, true);
     }
   };
 
@@ -316,7 +448,7 @@ export default function FulfillmentChatScreen() {
           ]}
         >
           <Pressable
-            onPress={() => router.replace('/(tabs)/notifications')}
+            onPress={() => router.replace('/(tabs)/chats')}
             style={[
               styles.backBtn,
               { backgroundColor: colors.card, borderColor: colors.border },
@@ -324,7 +456,7 @@ export default function FulfillmentChatScreen() {
           >
             <Feather name="arrow-left" size={16} color={colors.textPrimary} />
             <Text style={[styles.backText, { color: colors.textPrimary, fontFamily: FONTS.medium }]}>
-              Back to Notifications
+              Back to Chats
             </Text>
           </Pressable>
 
@@ -344,6 +476,7 @@ export default function FulfillmentChatScreen() {
   const isPostOwner = user.id === fulfillment.postOwnerId;
   const isReturned = fulfillment.status === 'returned' || linkedPost?.status === 'resolved';
   const partnerUsername = isPostOwner ? fulfillment.finderUsername : fulfillment.ownerUsername;
+  const canSend = !isSending && (draftText.trim().length > 0 || pendingImage !== null);
 
   return (
     <ResponsiveShell>
@@ -368,7 +501,7 @@ export default function FulfillmentChatScreen() {
           <View style={styles.headerTopBar}>
             <Pressable
               onPress={() =>
-                router.canGoBack() ? router.back() : router.replace('/(tabs)/notifications')
+                router.canGoBack() ? router.back() : router.replace('/(tabs)/chats')
               }
               style={[
                 styles.backChip,
@@ -382,7 +515,7 @@ export default function FulfillmentChatScreen() {
                   { color: colors.textPrimary, fontFamily: FONTS.medium },
                 ]}
               >
-                Notifications
+                Chats
               </Text>
             </Pressable>
 
@@ -498,12 +631,14 @@ export default function FulfillmentChatScreen() {
             ref={listRef}
             data={messages}
             keyExtractor={(item) => item.id}
+            keyboardShouldPersistTaps="handled"
             contentContainerStyle={styles.messagesContent}
             onContentSizeChange={() => listRef.current?.scrollToEnd({ animated: false })}
             renderItem={({ item }) => (
               <AnimatedMessageBubble
                 message={item}
                 isMine={!item.isSystem && item.senderId === user.id}
+                onOpenImage={(uri) => setLightboxImage(uri)}
               />
             )}
           />
@@ -525,6 +660,7 @@ export default function FulfillmentChatScreen() {
           <View style={[styles.quickChipsBar, { borderTopColor: colors.border }]}>
             <ScrollView
               horizontal
+              keyboardShouldPersistTaps="handled"
               showsHorizontalScrollIndicator={false}
               contentContainerStyle={styles.quickChipsContent}
             >
@@ -532,7 +668,7 @@ export default function FulfillmentChatScreen() {
                 <Pressable
                   key={chip}
                   disabled={isSending}
-                  onPress={() => void sendBody(chip)}
+                  onPress={() => void sendPayload(chip, null, false)}
                   style={({ pressed }) => [
                     styles.quickChip,
                     {
@@ -555,8 +691,120 @@ export default function FulfillmentChatScreen() {
             </ScrollView>
           </View>
 
+          {showMobilePickerOptions && Platform.OS !== 'web' ? (
+            <View
+              style={[
+                styles.mobilePickerBar,
+                { backgroundColor: colors.panel, borderTopColor: colors.border },
+              ]}
+            >
+              <Pressable
+                onPress={() => void pickChatImageFromLibrary()}
+                style={[
+                  styles.mobilePickerBtn,
+                  { backgroundColor: colors.card, borderColor: colors.border },
+                ]}
+              >
+                <Feather name="image" size={14} color={colors.textPrimary} />
+                <Text
+                  style={[
+                    styles.mobilePickerText,
+                    { color: colors.textPrimary, fontFamily: FONTS.medium },
+                  ]}
+                >
+                  Photo Library
+                </Text>
+              </Pressable>
+
+              <Pressable
+                onPress={() => void takeChatPhotoWithCamera()}
+                style={[
+                  styles.mobilePickerBtn,
+                  { backgroundColor: colors.card, borderColor: colors.border },
+                ]}
+              >
+                <Feather name="camera" size={14} color={colors.textPrimary} />
+                <Text
+                  style={[
+                    styles.mobilePickerText,
+                    { color: colors.textPrimary, fontFamily: FONTS.medium },
+                  ]}
+                >
+                  Take Photo
+                </Text>
+              </Pressable>
+            </View>
+          ) : null}
+
+          {pendingImage ? (
+            <View
+              style={[
+                styles.pendingImageBar,
+                { backgroundColor: colors.panel, borderTopColor: colors.border },
+              ]}
+            >
+              <View style={[styles.pendingThumbWrap, { borderColor: colors.border }]}>
+                <SafeImage
+                  uri={pendingImage.uri}
+                  style={styles.pendingThumb}
+                  containerStyle={styles.pendingThumb}
+                  compactFallback
+                />
+              </View>
+              <View style={styles.pendingCopy}>
+                <Text
+                  style={[
+                    styles.pendingTitle,
+                    { color: colors.textPrimary, fontFamily: FONTS.medium },
+                  ]}
+                >
+                  Photo attached
+                </Text>
+                <Text
+                  style={[
+                    styles.pendingSub,
+                    { color: colors.textSecondary, fontFamily: FONTS.regular },
+                  ]}
+                >
+                  Send alone or add a note below.
+                </Text>
+              </View>
+              <Pressable
+                onPress={() => setPendingImage(null)}
+                hitSlop={8}
+                accessibilityLabel="Remove attached photo"
+                style={[
+                  styles.removePendingBtn,
+                  { backgroundColor: colors.card, borderColor: colors.border },
+                ]}
+              >
+                <Feather name="x" size={15} color={colors.danger} />
+              </Pressable>
+            </View>
+          ) : null}
+
           {/* Composer */}
           <View style={[styles.composerRow, { borderTopColor: colors.border }]}>
+            <Pressable
+              disabled={isSending}
+              onPress={handleAttachButtonPress}
+              accessibilityLabel="Attach photo"
+              style={[
+                styles.attachBtn,
+                {
+                  backgroundColor: pendingImage ? colors.accentTint : colors.panel,
+                  borderColor: pendingImage ? colors.accent : colors.border,
+                  opacity: isSending ? 0.5 : 1,
+                },
+              ]}
+            >
+              <Feather
+                name="image"
+                size={18}
+                color={pendingImage ? colors.accent : colors.textPrimary}
+              />
+            </Pressable>
+
             <TextInput
               value={draftText}
               onChangeText={handleDraftChange}
@@ -575,13 +823,13 @@ export default function FulfillmentChatScreen() {
               ]}
             />
             <Pressable
-              disabled={isSending || !draftText.trim()}
-              onPress={() => void sendBody(draftText, true)}
+              disabled={!canSend}
+              onPress={() => void sendPayload(draftText, pendingImage, true)}
               style={[
                 styles.sendBtn,
                 {
                   backgroundColor: colors.accent,
-                  opacity: isSending || !draftText.trim() ? 0.5 : 1,
+                  opacity: canSend ? 1 : 0.5,
                 },
               ]}
             >
@@ -598,6 +846,14 @@ export default function FulfillmentChatScreen() {
           </View>
         </View>
       </KeyboardAvoidingView>
+
+      <ImageLightboxModal
+        visible={Boolean(lightboxImage)}
+        images={lightboxImage ? [lightboxImage] : []}
+        initialIndex={0}
+        title={linkedPost?.title || 'Chat Photo'}
+        onClose={() => setLightboxImage(null)}
+      />
     </ResponsiveShell>
   );
 }
@@ -763,10 +1019,20 @@ const styles = StyleSheet.create({
     borderRadius: RADII.md,
     paddingHorizontal: 12,
     paddingVertical: 9,
-    gap: 4,
+    gap: 6,
   },
   msgSender: {
     fontSize: 12,
+  },
+  chatImageWrap: {
+    borderRadius: RADII.sm,
+    borderWidth: 1,
+    overflow: 'hidden',
+  },
+  chatImage: {
+    width: 220,
+    height: 165,
+    borderRadius: RADII.sm,
   },
   msgBody: {
     fontSize: 14,
@@ -805,12 +1071,76 @@ const styles = StyleSheet.create({
   quickChipText: {
     fontSize: 12,
   },
+  mobilePickerBar: {
+    flexDirection: 'row',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderTopWidth: 1,
+  },
+  mobilePickerBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: RADII.sm,
+    borderWidth: 1,
+  },
+  mobilePickerText: {
+    fontSize: 13,
+  },
+  pendingImageBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderTopWidth: 1,
+  },
+  pendingThumbWrap: {
+    width: 52,
+    height: 52,
+    borderRadius: RADII.sm,
+    borderWidth: 1,
+    overflow: 'hidden',
+  },
+  pendingThumb: {
+    width: 52,
+    height: 52,
+  },
+  pendingCopy: {
+    flex: 1,
+    gap: 2,
+  },
+  pendingTitle: {
+    fontSize: 13,
+  },
+  pendingSub: {
+    fontSize: 12,
+  },
+  removePendingBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: RADII.sm,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   composerRow: {
     flexDirection: 'row',
     alignItems: 'flex-end',
-    gap: 10,
+    gap: 8,
     padding: 12,
     borderTopWidth: 1,
+  },
+  attachBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: RADII.sm,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   composerInput: {
     flex: 1,

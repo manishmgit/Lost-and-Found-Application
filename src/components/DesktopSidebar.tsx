@@ -9,7 +9,7 @@ import { FONTS, RADII } from '../theme/tokens';
 import { PostSection } from '../types/models';
 
 interface NavItem {
-  key: 'lost' | 'bulletin' | 'notifications' | 'profile';
+  key: 'lost' | 'bulletin' | 'chats' | 'notifications' | 'profile';
   label: string;
   route: string;
   icon: keyof typeof Feather.glyphMap;
@@ -18,6 +18,7 @@ interface NavItem {
 const NAV_ITEMS: NavItem[] = [
   { key: 'lost', label: 'Lost Item Requests', route: '/(tabs)/lost', icon: 'search' },
   { key: 'bulletin', label: 'Bulletin Board', route: '/(tabs)/bulletin', icon: 'clipboard' },
+  { key: 'chats', label: 'Chats', route: '/(tabs)/chats', icon: 'message-square' },
   { key: 'notifications', label: 'Notifications', route: '/(tabs)/notifications', icon: 'bell' },
   { key: 'profile', label: 'Profile', route: '/(tabs)/profile', icon: 'user' },
 ];
@@ -27,7 +28,7 @@ export function DesktopSidebar() {
   const pathname = usePathname();
   const { colors, mode, toggleTheme } = useTheme();
   const { user, isSupabaseMode } = useAuth();
-  const { unreadCount } = useAppData();
+  const { unreadCount, unreadChatsCount } = useAppData();
 
   const currentSection: PostSection = pathname.includes('bulletin') ? 'found' : 'lost';
 
@@ -38,8 +39,11 @@ export function DesktopSidebar() {
     if (item.key === 'bulletin') {
       return pathname.includes('bulletin');
     }
+    if (item.key === 'chats') {
+      return pathname.includes('chats') || pathname.includes('/chat/');
+    }
     if (item.key === 'notifications') {
-      return pathname.includes('notifications') || pathname.includes('/chat/');
+      return pathname.includes('notifications');
     }
     if (item.key === 'profile') {
       return pathname.includes('profile');
@@ -58,7 +62,7 @@ export function DesktopSidebar() {
       ]}
     >
       <View style={styles.topSection}>
-        <Pressable onPress={() => router.push('/(tabs)/lost')} style={styles.brandRow}>
+        <Pressable onPress={() => router.navigate('/(tabs)/lost')} style={styles.brandRow}>
           <View style={[styles.brandMark, { backgroundColor: colors.accent }]}>
             <Feather name="compass" size={18} color={colors.accentTextOnFill} />
           </View>
@@ -104,7 +108,7 @@ export function DesktopSidebar() {
             return (
               <Pressable
                 key={item.key}
-                onPress={() => router.push(item.route as never)}
+                onPress={() => router.navigate(item.route as never)}
                 style={({ pressed }) => [
                   styles.navItem,
                   {
@@ -134,7 +138,8 @@ export function DesktopSidebar() {
                   {item.label}
                 </Text>
 
-                {item.key === 'notifications' && unreadCount > 0 ? (
+                {((item.key === 'notifications' && unreadCount > 0) ||
+                  (item.key === 'chats' && unreadChatsCount > 0)) ? (
                   <View
                     style={[
                       styles.unreadBadge,
@@ -149,7 +154,11 @@ export function DesktopSidebar() {
                         { color: colors.accentTextOnFill, fontFamily: FONTS.bold },
                       ]}
                     >
-                      {unreadCount > 99 ? '99+' : unreadCount}
+                      {(item.key === 'chats' ? unreadChatsCount : unreadCount) > 99
+                        ? '99+'
+                        : item.key === 'chats'
+                          ? unreadChatsCount
+                          : unreadCount}
                     </Text>
                   </View>
                 ) : null}

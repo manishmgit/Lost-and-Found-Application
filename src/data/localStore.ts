@@ -2,8 +2,10 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 import {
   ChatMessage,
+  ChatThreadSummary,
   CreatePostInput,
   Fulfillment,
+  LocalImageInput,
   NotificationItem,
   Post,
   PostSection,
@@ -18,6 +20,7 @@ import {
   validatePassword,
   validateUsernameFormat,
 } from '../utils/validation';
+import { buildChatThreadSummaries } from './chatHelpers';
 import { DataBackend, StoredLocalUser } from './dataTypes';
 import { SEED_POSTS, SEED_USERS, simpleHash } from './seedData';
 
@@ -36,6 +39,26 @@ const KEYS = {
   theme: 'theme',
   seeded: 'seeded',
 } as const;
+
+function chatReadsKey(userId: string): string {
+  return `chatReads:${userId}`;
+}
+
+export async function getChatReadMap(userId: string): Promise<Record<string, string>> {
+  return kvGet<Record<string, string>>(chatReadsKey(userId), {});
+}
+
+export async function setChatReadTimestamp(
+  userId: string,
+  fulfillmentId: string,
+  isoTimestamp: string
+): Promise<void> {
+  const existing = await getChatReadMap(userId);
+  await kvSet(chatReadsKey(userId), {
+    ...existing,
+    [fulfillmentId]: isoTimestamp,
+  });
+}
 
 const memoryFallback = new Map<string, unknown>();
 let idbPromise: Promise<IDBDatabase | null> | null = null;
@@ -426,35 +449,7 @@ export const localBackend: DataBackend = {
 
     if (existing) {
       if (trimmedNote) {
-        const messages = await kvGet<ChatMessage[]>(KEYS.messages, []);
-        const msg: ChatMessage = {
-          id: generateId('msg'),
-          fulfillmentId: existing.id,
-          senderId: finder.id,
-          senderUsername: finder.username,
-          body: trimmedNote,
-          isSystem: false,
-          createdAt: nowIso,
-        };
-        await kvSet(KEYS.messages, [...messages, msg]);
-
-        const notifications = await kvGet<NotificationItem[]>(KEYS.notifications, []);
-        const notif: NotificationItem = {
-          id: generateId('notif'),
-          recipientId: post.authorId,
-          senderId: finder.id,
-          senderUsername: finder.username,
-          postId: post.id,
-          fulfillmentId: existing.id,
-          kind: 'new_message',
-          postTitle: post.title,
-          postThumbnail: post.imageUrls[0] ?? null,
-          previewText: trimmedNote,
-          isRead: false,
-          createdAt: nowIso,
-        };
-        await kvSet(KEYS.notifications, [notif, ...notifications]);
-        emitChange();
+        await localBackend.sendMessage(finder, existing, post, trimmedNote, null);
       }
       return existing;
     }
@@ -485,10 +480,12 @@ export const localBackend: DataBackend = {
       senderId: finder.id,
       senderUsername: finder.username,
       body: starterBody,
+      imageUrl: null,
       isSystem: false,
       createdAt: nowIso,
     };
     await kvSet(KEYS.messages, [...messages, starterMessage]);
+    await setChatReadTimestamp(finder.id, created.id, nowIso);
 
     const notifications = await kvGet<NotificationItem[]>(KEYS.notifications, []);
     const notif: NotificationItem = {
@@ -529,11 +526,31 @@ export const localBackend: DataBackend = {
     return { fulfillment, post };
   },
 
+  async listChatThreads(user: UserProfile): Promise<ChatThreadSummary[]> {
+    await ensureSeeded();
+    const [fulfillments, posts, messages, readMap] = await Promise.all([
+      kvGet<Fulfillment[]>(KEYS.fulfillments, []),
+      kvGet<Post[]>(KEYS.posts, []),
+      kvGet<ChatMessage[]>(KEYS.messages, []),
+      getChatReadMap(user.id),
+    ]);
+    return buildChatThreadSummaries(user, fulfillments, posts, messages, readMap);
+  },
+
+  async markChatRead(userId: string, fulfillmentId: string): Promise<void> {
+    await setChatReadTimestamp(userId, fulfillmentId, new Date().toISOString());
+    emitChange();
+  },
+
   async listNotifications(userId: string): Promise<NotificationItem[]> {
     await ensureSeeded();
     const notifications = await kvGet<NotificationItem[]>(KEYS.notifications, []);
     return notifications
-      .filter((n) => n.recipientId === userId)
+      .filter(
+        (n) =>
+          n.recipientId === userId &&
+          (n.kind === 'fulfill_request' || n.kind === 'item_returned')
+      )
       .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
   },
 
@@ -582,18 +599,20 @@ export const localBackend: DataBackend = {
   async sendMessage(
     sender: UserProfile,
     fulfillment: Fulfillment,
-    post: Post | null,
-    body: string
+    _post: Post | null,
+    body: string,
+    image?: LocalImageInput | null
   ): Promise<ChatMessage> {
     await ensureSeeded();
     const trimmed = body.trim();
-    if (!trimmed) {
-      throw new Error('Message cannot be empty.');
+    if (!trimmed && !image) {
+      throw new Error('Enter a message or attach a photo.');
     }
     if (sender.id !== fulfillment.postOwnerId && sender.id !== fulfillment.finderId) {
       throw new Error('You do not have access to this conversation.');
     }
 
+    const uploadedImageUrl = image ? await prepareImageForLocalStore(image) : null;
     const nowIso = new Date().toISOString();
     const msg: ChatMessage = {
       id: generateId('msg'),
@@ -601,6 +620,7 @@ export const localBackend: DataBackend = {
       senderId: sender.id,
       senderUsername: sender.username,
       body: trimmed,
+      imageUrl: uploadedImageUrl,
       isSystem: false,
       createdAt: nowIso,
     };
@@ -614,24 +634,7 @@ export const localBackend: DataBackend = {
       fulfillments.map((f) => (f.id === fulfillment.id ? { ...f, updatedAt: nowIso } : f))
     );
 
-    const recipientId =
-      sender.id === fulfillment.finderId ? fulfillment.postOwnerId : fulfillment.finderId;
-    const notifications = await kvGet<NotificationItem[]>(KEYS.notifications, []);
-    const notif: NotificationItem = {
-      id: generateId('notif'),
-      recipientId,
-      senderId: sender.id,
-      senderUsername: sender.username,
-      postId: fulfillment.postId,
-      fulfillmentId: fulfillment.id,
-      kind: 'new_message',
-      postTitle: post?.title || 'Lost Item Thread',
-      postThumbnail: post?.imageUrls[0] ?? null,
-      previewText: trimmed,
-      isRead: false,
-      createdAt: nowIso,
-    };
-    await kvSet(KEYS.notifications, [notif, ...notifications]);
+    await setChatReadTimestamp(sender.id, fulfillment.id, nowIso);
     emitChange();
 
     return msg;
@@ -691,6 +694,7 @@ export const localBackend: DataBackend = {
 
     const messages = await kvGet<ChatMessage[]>(KEYS.messages, []);
     await kvSet(KEYS.messages, [...messages, systemMessage]);
+    await setChatReadTimestamp(owner.id, fulfillment.id, nowIso);
 
     const notifications = await kvGet<NotificationItem[]>(KEYS.notifications, []);
     const notif: NotificationItem = {
@@ -718,6 +722,13 @@ export const localBackend: DataBackend = {
   },
 
   subscribeToNotifications(_userId: string, onUpdate: () => void): () => void {
+    listeners.add(onUpdate);
+    return () => {
+      listeners.delete(onUpdate);
+    };
+  },
+
+  subscribeToChats(_userId: string, onUpdate: () => void): () => void {
     listeners.add(onUpdate);
     return () => {
       listeners.delete(onUpdate);

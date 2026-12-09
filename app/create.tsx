@@ -30,7 +30,7 @@ import {
   Post,
   PostSection,
 } from '../src/types/models';
-import { findMatchingPostsForBulletin } from '../src/utils/keywordMatcher';
+import { findMatchingPostsForDraft } from '../src/utils/keywordMatcher';
 
 const MAX_PHOTOS = 5;
 
@@ -273,28 +273,29 @@ export default function CreatePostScreen() {
       return;
     }
 
-    if (section === 'found') {
-      const analysis = findMatchingPostsForBulletin(
-        {
-          title: title.trim(),
-          body: body.trim(),
-          location,
-          category,
-        },
-        posts,
-        user?.id
-      );
-      setMatchAnalysis(analysis);
-      setConfirmModalVisible(true);
-      return;
-    }
-
-    await publishPost();
+    const analysis = findMatchingPostsForDraft(
+      section,
+      {
+        title: title.trim(),
+        body: body.trim(),
+        location,
+        category,
+      },
+      posts,
+      user?.id
+    );
+    setMatchAnalysis(analysis);
+    setConfirmModalVisible(true);
   };
 
   const handleFulfillMatchFromModal = (matchedPost: Post) => {
     setConfirmModalVisible(false);
     setFulfillTargetPost(matchedPost);
+  };
+
+  const handleViewMatchedPostFromModal = (matchedPost: Post) => {
+    setConfirmModalVisible(false);
+    router.push(`/post/${matchedPost.id}`);
   };
 
   const handleSubmitFulfill = async (post: Post, note: string) => {
@@ -732,11 +733,7 @@ export default function CreatePostScreen() {
                     { color: colors.accentTextOnFill, fontFamily: FONTS.semiBold },
                   ]}
                 >
-                  {isPublishing
-                    ? 'Publishing...'
-                    : section === 'lost'
-                      ? 'Post Lost Item Request'
-                      : 'Check Matches and Post'}
+                  {isPublishing ? 'Publishing...' : 'Check Matches and Post'}
                 </Text>
               </Pressable>
             </View>
@@ -754,6 +751,7 @@ export default function CreatePostScreen() {
 
       <BulletinConfirmModal
         visible={confirmModalVisible}
+        section={section}
         draftTitle={title.trim()}
         draftLocation={location}
         photoCount={images.length}
@@ -762,6 +760,7 @@ export default function CreatePostScreen() {
         onGoBackAndEdit={() => setConfirmModalVisible(false)}
         onConfirmPublish={publishPost}
         onFulfillMatch={handleFulfillMatchFromModal}
+        onViewMatchedPost={handleViewMatchedPostFromModal}
       />
 
       <FulfillRequestModal
